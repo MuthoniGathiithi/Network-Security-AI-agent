@@ -24,7 +24,13 @@ The project has three parts:
 |---|---|
 | `src/` | The agent: capture, detection, response |
 | `src/api.py` | An HTTP API that runs next to the agent |
-| `dashboard/` | A web dashboard (Next.js) for Vercel. Work in progress. |
+| `dashboard/` | A web dashboard (Next.js) that can run on Vercel |
+
+![Dashboard overview after analyzing a port scan](docs/screenshots/overview.png)
+
+![Detections filtered by threat level](docs/screenshots/detections.png)
+
+The screenshots use made-up traffic, not a real network.
 
 ## Quick start
 
@@ -89,9 +95,21 @@ for testing.
 
 ```bash
 pip install -r requirements-dev.txt
+python -m pytest
 ```
 
+The tests build small packet captures themselves, so no real traffic is
+stored in this repository. GitHub Actions runs them on every push, together
+with the dashboard's type check, lint and build.
+
 The dashboard has its own instructions in `dashboard/README.md`.
+
+## Limits
+
+- The model only knows "normal" and "unusual". Attack names other than
+  Port Scan come from simple rules, so treat them as hints.
+- A scan slower than the one-minute window is not flagged as a port scan.
+- Results are kept in memory and are lost when the API restarts.
 
 ## License
 
