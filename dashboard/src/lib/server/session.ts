@@ -1,5 +1,6 @@
 import "server-only";
 
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -40,6 +41,7 @@ export async function deleteSession(): Promise<void> {
  */
 export const getSession = cache(async (): Promise<SessionPayload | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  await io(); // checking the expiry reads the clock, so never prerender it
   return verifySessionToken(getAuthConfig().sessionSecret, token);
 });
 
@@ -53,5 +55,6 @@ export async function verifySession(): Promise<SessionPayload> {
 /** Seconds until the current session expires (0 when signed out). */
 export async function getSessionSecondsLeft(): Promise<number> {
   const session = await getSession();
+  await io();
   return session ? Math.max(0, session.exp - Math.floor(Date.now() / 1000)) : 0;
 }
