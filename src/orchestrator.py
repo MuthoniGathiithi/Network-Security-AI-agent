@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.detection_agent import DetectionAgent, FlowFeatures
+from src.detection_agent import DetectionAgent, FlowFeatures, PortScanTracker
 from src.response_agent import ResponseAgent
 from src.packet_capture import PacketCapture
 from src.threat import ThreatLevel
@@ -56,7 +56,7 @@ class SOCAgent:
 
     def __init__(
         self,
-        dry_run: bool = False,
+        dry_run: bool = True,
         slack_webhook: Optional[str] = None,
         webhook_urls: Optional[List[str]] = None,
         model_path: Optional[str] = None,
@@ -70,7 +70,7 @@ class SOCAgent:
         Initialize the SOC Agent.
 
         Args:
-            dry_run: If True, don't execute blocking/alerts
+            dry_run: If True (the default), don't execute blocking/alerts
             slack_webhook: Slack webhook URL
             webhook_urls: List of custom webhook URLs
             model_path: Path to a model saved with save_model(); skips retraining
@@ -204,10 +204,16 @@ class SOCAgent:
         responses = []
         flow_count = 0
 
-        for features, src_ip, dst_ip in PacketCapture().read_pcap(pcap_file):
+        # Port scans are judged on capture time, with a tracker of their own,
+        # so neither replay speed nor an earlier capture affects the result
+        capture = PacketCapture()
+        scan_tracker = PortScanTracker()
+        for features, src_ip, dst_ip in capture.read_pcap(pcap_file):
             flow_count += 1
             detection, actions = self._handle_flow(
-                features, src_ip, dst_ip, auto_block_critical
+                features, src_ip, dst_ip, auto_block_critical,
+                scan_tracker=scan_tracker,
+                observed_at=capture.flow_aggregator.current_time
             )
             if detection.threat_level > ThreatLevel.LOW:
                 detections.append(detection)
@@ -229,7 +235,9 @@ class SOCAgent:
         features: FlowFeatures,
         src_ip: str,
         dst_ip: str,
-        auto_block_critical: bool
+        auto_block_critical: bool,
+        scan_tracker: Optional[PortScanTracker] = None,
+        observed_at: Optional[float] = None
     ) -> Tuple[Any, List[Any]]:
         """
         Detect and respond to one flow, updating stats (thread-safe).
@@ -242,7 +250,10 @@ class SOCAgent:
         """
         with self.lock:
             self.stats["flows_analyzed"] += 1
-            detection = self.detection_agent.detect(features, src_ip, dst_ip)
+            detection = self.detection_agent.detect(
+                features, src_ip, dst_ip,
+                scan_tracker=scan_tracker, observed_at=observed_at
+            )
             actions: List[Any] = []
 
             if detection.threat_level > ThreatLevel.LOW:
