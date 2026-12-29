@@ -1,7 +1,7 @@
 """
 Detection Agent for Network-Security-AI-Agent
 
-This agent analyzes network traffic patterns and uses ML models (TabNet, Isolation Forest)
+This agent analyzes network traffic patterns with an Isolation Forest model
 combined with MITRE ATT&CK knowledge to detect malicious behavior in real-time.
 
 CrewAI agents are optional (enable_crew=True); detection itself runs on
@@ -458,7 +458,8 @@ class PortScanTracker:
         self,
         src_ip: str,
         dst_ip: str,
-        features: "FlowFeatures"
+        features: "FlowFeatures",
+        observed_at: Optional[float] = None
     ) -> Optional[ScanFinding]:
         """
         Record a flow and report a scan if the source crossed the threshold.
@@ -467,6 +468,10 @@ class PortScanTracker:
             src_ip: Flow initiator
             dst_ip: Flow responder
             features: Flow features
+            observed_at: When the flow was seen, in seconds. Pass capture
+                time when replaying a pcap: hours of traffic are read in
+                moments, so the wall clock would put them in one window.
+                Defaults to the tracker's clock.
 
         Returns:
             ScanFinding if this source is scanning, else None
@@ -474,7 +479,7 @@ class PortScanTracker:
         if not self.is_probe(features):
             return None
 
-        now = self.clock()
+        now = self.clock() if observed_at is None else observed_at
         probes = self._probes.pop(src_ip, None) or deque()
         probes.append((now, dst_ip, features.dst_port))
         while probes and now - probes[0][0] > self.window_seconds:
@@ -680,7 +685,9 @@ class DetectionAgent:
         self,
         flow_features: FlowFeatures,
         src_ip: str,
-        dst_ip: str
+        dst_ip: str,
+        scan_tracker: Optional[PortScanTracker] = None,
+        observed_at: Optional[float] = None
     ) -> DetectionResult:
         """
         Analyze a network flow for malicious behavior.
@@ -689,6 +696,9 @@ class DetectionAgent:
             flow_features: FlowFeatures object with network metrics
             src_ip: Source IP address
             dst_ip: Destination IP address
+            scan_tracker: Track port scans here instead of in the agent's
+                own tracker (one per pcap, so captures don't mix)
+            observed_at: When the flow was seen (see PortScanTracker.observe)
 
         Returns:
             DetectionResult with threat assessment and reasoning
@@ -699,7 +709,8 @@ class DetectionAgent:
 
         # 2. Attack type: cross-flow scan detection first, then single-flow
         # heuristics
-        scan = self.scan_tracker.observe(src_ip, dst_ip, flow_features)
+        tracker = self.scan_tracker if scan_tracker is None else scan_tracker
+        scan = tracker.observe(src_ip, dst_ip, flow_features, observed_at)
         attack_type = "Port Scan" if scan else self._classify_attack_type(flow_features)
 
         # 3. Determine threat level from calibrated thresholds
